@@ -138,7 +138,7 @@ impl Archive {
     }
     pub(crate) fn entries(&self, path: &str) -> Vec<String> {
         let mut node = &self.header;
-        for part in path.split('/') {
+        for part in path.split('/').filter(|p| !p.is_empty()) {
             node = &node["files"][part];
         }
         node["files"]
@@ -146,6 +146,20 @@ impl Archive {
             .map(|x| x.keys().cloned().collect())
             .unwrap_or_default()
     }
+}
+fn extract_config_key(source: &str) -> Option<Zeroizing<String>> {
+    let pattern = regex::Regex::new(r#"encryptionKey\s*:\s*["']([^"'\\\r\n]{1,256})["']"#).ok()?;
+    let mut offset = 0;
+    while let Some(pos) = source[offset..].find(".config.v3") {
+        let at = offset + pos;
+        let tail = &source[at..];
+        let constructor = tail.split('}').next().unwrap_or(tail);
+        if let Some(key) = pattern.captures(constructor).and_then(|c| c.get(1)) {
+            return Some(Zeroizing::new(key.as_str().to_owned()));
+        }
+        offset = at + ".config.v3".len();
+    }
+    None
 }
 fn installed_key(path: &Path) -> Result<(Zeroizing<String>, String), Failure> {
     let mut archive = Archive::open(path)?;
@@ -159,16 +173,44 @@ fn installed_key(path: &Path) -> Result<(Zeroizing<String>, String), Failure> {
         .filter(|s| s.starts_with("3."))
         .ok_or_else(format_error)?
         .to_owned();
-    let main = archive.text(package["main"].as_str().ok_or_else(format_error)?)?;
-    let at = main.find(".config.v3").ok_or_else(format_error)?;
-    let tail = main.get(at..).ok_or_else(format_error)?;
-    let constructor = tail.split('}').next().unwrap_or(tail);
-    let pattern = regex::Regex::new(r#"encryptionKey\s*:\s*["']([^"'\\\r\n]{1,256})["']"#).unwrap();
-    let key = pattern
-        .captures(constructor)
-        .and_then(|c| c.get(1))
-        .ok_or_else(format_error)?;
-    Ok((Zeroizing::new(key.as_str().to_owned()), version))
+    let main_entry = package["main"]
+        .as_str()
+        .ok_or_else(format_error)?
+        .trim_start_matches("./");
+    let main = archive.text(main_entry)?;
+    if let Some(key) = extract_config_key(&main) {
+        return Ok((key, version));
+    }
+    // DongDong 3.4.4+ splits the main entrypoint into a small loader and sibling chunks (e.g. application.cjs).
+    let dir = main_entry.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let mut siblings: Vec<String> = archive
+        .entries(dir)
+        .into_iter()
+        .filter(|name| name.ends_with(".cjs") || name.ends_with(".js") || name.ends_with(".mjs"))
+        .collect();
+    siblings.sort_by(|a, b| {
+        let rank = |s: &str| match s {
+            "application.cjs" | "application.js" => 0,
+            _ => 1,
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
+    for name in siblings {
+        let candidate = if dir.is_empty() {
+            name
+        } else {
+            format!("{dir}/{name}")
+        };
+        if candidate == main_entry {
+            continue;
+        }
+        if let Ok(text) = archive.text(&candidate) {
+            if let Some(key) = extract_config_key(&text) {
+                return Ok((key, version));
+            }
+        }
+    }
+    Err(format_error())
 }
 pub fn config_path() -> Result<PathBuf, Failure> {
     #[cfg(target_os = "macos")]
@@ -570,6 +612,55 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
     #[test]
+    fn extracts_key_from_split_main_bundle_and_image_salt_variants() {
+        let pkg = br#"{"name":"emc","version":"3.4.4","main":"seagull/main/dist/index.cjs"}"#;
+        let idx = br#"require("./application.cjs");"#;
+        let app = br#"new Conf({configName:"emc.config.v3",encryptionKey:"split-bundle-key-344"});"#;
+        let header = json!({
+            "files": {
+                "package.json": { "size": pkg.len(), "offset": "0" },
+                "seagull": {
+                    "files": {
+                        "main": {
+                            "files": {
+                                "dist": {
+                                    "files": {
+                                        "index.cjs": { "size": idx.len(), "offset": pkg.len().to_string() },
+                                        "application.cjs": { "size": app.len(), "offset": (pkg.len() + idx.len()).to_string() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let header_json = serde_json::to_vec(&header).unwrap();
+        let header_size = header_json.len() as u32 + 8;
+        let mut asar = Vec::new();
+        asar.extend_from_slice(&4u32.to_le_bytes());
+        asar.extend_from_slice(&header_size.to_le_bytes());
+        asar.extend_from_slice(&(header_json.len() as u32 + 4).to_le_bytes());
+        asar.extend_from_slice(&(header_json.len() as u32).to_le_bytes());
+        asar.extend_from_slice(&header_json);
+        asar.extend_from_slice(pkg);
+        asar.extend_from_slice(idx);
+        asar.extend_from_slice(app);
+
+        let path = std::env::temp_dir().join(format!("em-use-split-{}.asar", uuid::Uuid::new_v4()));
+        fs::write(&path, &asar).unwrap();
+        let (key, version) = installed_key(&path).unwrap();
+        assert_eq!(*key, "split-bundle-key-344");
+        assert_eq!(version, "3.4.4");
+        fs::remove_file(path).unwrap();
+
+        let legacy_js = r#"const S="legacy-salt";const f=id=>hashStr(`${dayjs().format("YYYY-MM-DD")}||${id}||${S}`);"#;
+        assert_eq!(extract_image_salt(legacy_js).as_deref().map(String::as_str), Some("legacy-salt"));
+        let split_js = r#"const HA="split-salt-344",li=()=>"2026-11-30",Xn=(o,t=li())=>Yt.hashStr(`${t}||${o}||${HA}`),yi=o=>{const t=li();return{deviceDate:t,sign:Xn(o,t)}};"#;
+        assert_eq!(extract_image_salt(split_js).as_deref().map(String::as_str), Some("split-salt-344"));
+        assert!(extract_image_salt(r#"const X="nope";hashStr(`${a}||${b}||${X}`);"#).is_none());
+    }
+    #[test]
     fn discovers_squirrel_installations_in_numeric_version_order() {
         let root = std::env::temp_dir().join(format!("em-use-test-{}", uuid::Uuid::new_v4()));
         for name in ["app-3.9.0", "app-3.10.0"] {
@@ -950,6 +1041,30 @@ pub(crate) fn message_request(
       .header("Device-Info",json!({"sessionType":"PC","deviceSystem":if cfg!(windows){"win32"}else{"darwin"},"productVersion":s.version,"version":s.version}).to_string())
 }
 
+fn extract_image_salt(js: &str) -> Option<Zeroizing<String>> {
+    let legacy = regex::Regex::new(
+        r#"hashStr\(`\$\{[^}]+\.format\("YYYY-MM-DD"\)\}\|\|\$\{\w+\}\|\|\$\{(\w+)\}`\)"#,
+    )
+    .ok()?;
+    let split = regex::Regex::new(
+        r#"hashStr\(`\$\{\w+\}\|\|\$\{\w+\}\|\|\$\{(\w+)\}`\)(?s:.{0,200})\bdeviceDate\s*:"#,
+    )
+    .ok()?;
+    let var = legacy
+        .captures(js)
+        .or_else(|| split.captures(js))
+        .and_then(|c| c.get(1))?
+        .as_str();
+    let assign = regex::Regex::new(&format!(
+        r#"\b{}=("[^"\r\n]{{1,128}}")"#,
+        regex::escape(var)
+    ))
+    .ok()?;
+    let literal = assign.captures(js)?.get(1)?.as_str();
+    let s = serde_json::from_str::<String>(literal).ok()?;
+    Some(Zeroizing::new(s))
+}
+
 // Reuse the installed client's media signing convention; do not persist session data.
 pub(crate) fn image_request(
     http: &reqwest::Client,
@@ -959,10 +1074,6 @@ pub(crate) fn image_request(
     static SALT: std::sync::OnceLock<Option<Zeroizing<String>>> = std::sync::OnceLock::new();
     let salt = SALT
         .get_or_init(|| {
-            let formula = regex::Regex::new(
-                r#"hashStr\(`\$\{[^}]+\.format\("YYYY-MM-DD"\)\}\|\|\$\{\w+\}\|\|\$\{(\w+)\}`\)"#,
-            )
-            .ok()?;
             for path in archive_candidates() {
                 let Ok(mut archive) = Archive::open(&path) else {
                     continue;
@@ -976,18 +1087,8 @@ pub(crate) fn image_request(
                     else {
                         continue;
                     };
-                    let Some(c) = formula.captures(&js) else {
-                        continue;
-                    };
-                    let assign = regex::Regex::new(&format!(
-                        r#"\b{}=("[^"\r\n]{{1,128}}")"#,
-                        regex::escape(&c[1])
-                    ))
-                    .ok()?;
-                    if let Some(c) = assign.captures(&js) {
-                        if let Ok(s) = serde_json::from_str::<String>(&c[1]) {
-                            return Some(Zeroizing::new(s));
-                        }
+                    if let Some(salt) = extract_image_salt(&js) {
+                        return Some(salt);
                     }
                 }
             }
