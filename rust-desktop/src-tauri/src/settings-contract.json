@@ -2,6 +2,7 @@
   "defaults": {
     "evolutionMotion": "full",
     "quotaSource": "eastmoney",
+    "antigravityBucket": "auto",
     "codexEnabled": false,
     "codexExecutable": "",
     "codexHome": "",
@@ -65,7 +66,9 @@
     ],
     "quotaSource": [
       "eastmoney",
-      "codex"
+      "codex",
+      "antigravity-desktop",
+      "antigravity"
     ],
     "codexIntroTheme": [
       "dragon",
@@ -277,6 +280,9 @@
       "create",
       "rest"
     ]
+  },
+  "patterns": {
+    "antigravityBucket": "^[a-zA-Z0-9_.-]{1,128}$"
   },
   "strings": {
     "codexExecutable": 4096,

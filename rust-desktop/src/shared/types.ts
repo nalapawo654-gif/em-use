@@ -3,6 +3,16 @@ export interface CodexWindow { id: string; remainingPercent: number | null; wind
 export interface CodexBucket { id: string; name: string; plan: string | null; windows: CodexWindow[] }
 export interface CodexState { status: QuotaState; message: string; syncing: boolean; account: { id: string; name: string; plan: string | null; workspace?: string | null } | null; buckets: CodexBucket[]; receivedAt: number | null }
 export type Mood = 'abundant' | 'normal' | 'warning' | 'danger'
+export interface AntigravityBucket {
+  group: string; name: string; id: string; percent: number | null;
+  resetAt?: string | null; resetApproximate?: boolean; remainingAmount?: number | null; disabled?: boolean;
+}
+export type AntigravitySource = 'antigravity' | 'antigravity-desktop'
+export interface AntigravityState {
+  status: QuotaState; syncing: boolean; message: string;
+  account: { id?: string; name?: string; plan?: string } | null;
+  quota: { source: AntigravitySource; percent: number | null; receivedAt: number; buckets: AntigravityBucket[] } | null;
+}
 export interface Quota {
   limit: number; used: number; remaining: number; percent: number; exceeded: boolean;
   estimatedAt: string; serverAt: string; receivedAt: number; day: string;
@@ -144,7 +154,7 @@ export interface MessageState { epoch: string; status: 'waiting' | 'ready' | 'pa
 export interface CalendarEvent { key: string; title: string; start: number; end: number; rooms: string[]; allDay: boolean }
 export interface CalendarState { epoch: string; account: {id: string; name: string} | null; status: 'waiting' | 'connecting' | 'ready' | 'stale' | 'expired' | 'disabled'; message: string; items: CalendarEvent[]; active: string[]; fetchedAt: number; date: string }
 export interface Settings {
-  evolutionMotion: 'full' | 'light' | 'off'; quotaSource: 'eastmoney' | 'codex'; codexEnabled: boolean; codexExecutable: string; codexHome: string; codexBucket: string;
+  evolutionMotion: 'full' | 'light' | 'off'; quotaSource: 'eastmoney' | 'codex' | AntigravitySource; antigravityBucket: string; codexEnabled: boolean; codexExecutable: string; codexHome: string; codexBucket: string;
   startupHatch: boolean;
   codexIntroEnabled: boolean;
   codexIntroTheme: 'dragon' | 'emerald';
@@ -158,6 +168,7 @@ export interface Settings {
   scene: Scene; basketballSkin: BasketballSkin; hermitSkin: HermitSkin; hermitAccessory: HermitAccessory; hermitProp: HermitProp; potatoSkin: PotatoSkin; piranhaSkin: PiranhaSkin; skadiSkin: SkadiSkin; skadiAdultSkin: SkadiSkin; skadiForm: SkadiForm; skadiWeapon: SkadiWeapon; dinosaurSkin: DinosaurSkin; luckycatSkin: LuckyCatSkin; foxSkin: FoxSkin; feiduduSkin: FeiduduSkin; batterySkin: BatterySkin; batteryRealm: BatteryRealm; cultivationSkin: CultivationSkin; cultivationAccessory: CultivationAccessory; cultivationTreasure: CultivationTreasure; cultivationRandom: boolean; cultivationRealm: CultivationRealm; hamsterSkin: HamsterSkin; buddySkin: BuddySkin; beaverSkin: BeaverSkin; beaverCamp: boolean; beaverMotto: 'gentle' | 'create' | 'rest';
 }
 export interface AppState {
+  antigravity?: AntigravityState;
   codexIntroNotice?: string | null;
   codex?: CodexState;
   desktopWorldNotice?: string | null;
@@ -206,7 +217,7 @@ export interface DesktopAPI {
   onState(callback: (state: AppState) => void): () => void;
 }
 export const DEFAULT_SETTINGS: Settings = {
-  evolutionMotion: 'full', quotaSource: 'eastmoney', codexEnabled: false, codexExecutable: '', codexHome: '', codexBucket: 'codex',
+  evolutionMotion: 'full', quotaSource: 'eastmoney', antigravityBucket: 'auto', codexEnabled: false, codexExecutable: '', codexHome: '', codexBucket: 'codex',
   startupHatch: true,
   codexIntroEnabled: true,
   codexIntroTheme: 'dragon',

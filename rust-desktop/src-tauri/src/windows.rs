@@ -63,7 +63,7 @@ fn persist(app: &tauri::AppHandle) -> Result<(), String> {
     let sh = shared(app);
     let mut r = sh.inner.lock().unwrap();
     r.state["settings"]["windowWidth"] = json!(b.width.round() as u32);
-    storage::write(app, "preferences.json", &r.state["settings"])?;
+    quota_link::save_preferences(app, &r)?;
     storage::write(app, "position.json", &json!({"x":b.x,"y":b.y}))
 }
 pub fn end_gesture(app: &tauri::AppHandle, id: Option<u64>) -> Result<(), String> {
@@ -195,7 +195,8 @@ pub async fn apply_settings(app: &tauri::AppHandle, patch: Value) -> Result<(), 
         set_bounds(&w, b)?;
         settings["windowWidth"] = json!(b.width.round() as u32);
     }
-    storage::write(app, "preferences.json", &settings)?;
+    let entering_antigravity = matches!(valid["quotaSource"].as_str(), Some("antigravity" | "antigravity-desktop"))
+        && shared_state.inner.lock().unwrap().state["settings"]["quotaSource"] != settings["quotaSource"];
     let scene_changed = settings["scene"] != previous_scene;
     let codex_changed = previous_codex
         != [
@@ -203,7 +204,7 @@ pub async fn apply_settings(app: &tauri::AppHandle, patch: Value) -> Result<(), 
             settings["codexHome"].clone(),
             settings["codexExecutable"].clone(),
         ];
-    shared(app).inner.lock().unwrap().state["settings"] = settings;
+    quota_link::apply(app, &mut shared_state.inner.lock().unwrap(), settings)?;
     if valid.get("worldEnabled").is_some()
         || valid.get("worldPaused").is_some()
         || valid.get("reducedMotion").is_some()
@@ -216,6 +217,10 @@ pub async fn apply_settings(app: &tauri::AppHandle, patch: Value) -> Result<(), 
         .any(|key| valid.get(*key).is_some())
     {
         codex_intro::configure(app);
+    }
+    if entering_antigravity {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { quota_link::refresh(&app, true).await });
     }
     if codex_changed {
         crate::codex::invalidate(app);
@@ -708,7 +713,13 @@ pub fn update_tray(app: &tauri::AppHandle) -> Result<(), String> {
         menu.append(&world).map_err(|e| e.to_string())?;
     }
     let sources = Submenu::new(app, "桌宠额度来源", true).map_err(|e| e.to_string())?;
-    for (id, label) in [("eastmoney", "AI 云平台"), ("codex", "Codex")] {
+    for (id, label) in [
+        ("eastmoney", "AI 云平台"),
+        ("codex", "Codex"),
+        #[cfg(target_os = "macos")]
+        ("antigravity-desktop", "Antigravity 桌面端"),
+        ("antigravity", "Antigravity CLI"),
+    ] {
         sources
             .append(
                 &CheckMenuItem::with_id(
@@ -847,7 +858,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "settings" => open_settings(app),
                 "quota-settings" => open_accounts(app),
-                "quota:eastmoney" | "quota:codex" => {
+                "quota:eastmoney" | "quota:codex" | "quota:antigravity-desktop" | "quota:antigravity" => {
                     schedule_settings(app, json!({"quotaSource":id.trim_start_matches("quota:")}));
                     Ok(())
                 }

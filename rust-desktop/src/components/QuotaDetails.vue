@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { api, appState, quotaState as state, quotaDisplay as display } from '../bridge'
+import { api, appState, quotaState as state, quotaDisplay as display, desktopAntigravityAvailable } from '../bridge'
 import { resetLabel, windowLabel } from '../shared/quotaSource'
+import type { Settings } from '../shared/types'
+import { isAntigravitySource } from '../shared/quotaDisplay'
+import AntigravityQuotaDetails from './AntigravityQuotaDetails.vue'
 const error = ref('')
 async function source(event: Event) {
-  try { await api.settings({ quotaSource: (event.target as HTMLSelectElement).value as 'eastmoney' | 'codex' }); error.value = '' }
-  catch { error.value = '额度来源未能保存，请重试' }
+  try { await api.settings({ quotaSource: (event.target as HTMLSelectElement).value as Settings['quotaSource'] }); error.value = '' }
+  catch (reason) {
+    (event.target as HTMLSelectElement).value = state.settings.quotaSource
+    error.value = typeof reason === 'string' ? reason : '额度来源未能保存，请重试'
+  }
 }
 async function refresh() { try { await api.refresh(); error.value = '' } catch { error.value = '刷新失败，请稍后重试' } }
 async function connect() { try { await api.openPortal() } catch { error.value = '账户设置未能打开，请重试' } }
 </script>
 <template>
   <div class="shared-quota-details" data-pet-gesture>
-    <label>额度来源 <select aria-label="额度来源" :value="state.settings.quotaSource" @change="source"><option value="eastmoney">AI 云平台</option><option value="codex">Codex</option></select></label>
-    <p role="status">{{ state.message }}</p>
+    <label>额度来源 <select aria-label="额度来源" :value="state.settings.quotaSource" @change="source"><option value="eastmoney">AI 云平台</option><option value="codex">Codex</option><option value="antigravity-desktop" :disabled="!desktopAntigravityAvailable">Antigravity 桌面端</option><option value="antigravity">Antigravity CLI</option></select></label>
+    <p v-if="!isAntigravitySource(state.settings.quotaSource)" role="status">{{ state.message }}</p>
     <template v-if="state.settings.quotaSource === 'codex'">
       <p v-if="appState.codex?.account">{{ appState.codex.account.name }}<span v-if="appState.codex.account.plan"> · {{ appState.codex.account.plan }}</span></p>
       <section v-for="bucket in appState.codex?.buckets ?? []" :key="bucket.id" class="quota-bucket">
@@ -22,13 +28,14 @@ async function connect() { try { await api.openPortal() } catch { error.value = 
       </section>
       <p>桌宠同时显示所选分组返回的各窗口额度；只有周窗口时仅显示周额度。角色形态跟随剩余比例较低的有效窗口。重置后以重新同步结果为准。</p>
     </template>
+    <AntigravityQuotaDetails v-else-if="isAntigravitySource(state.settings.quotaSource)"/>
     <template v-else-if="state.quota">
       <dl><div><dt>{{ state.status === 'ready' ? '今日剩余' : '上次记录剩余' }}</dt><dd>¥{{ state.quota.remaining.toFixed(2) }}</dd></div><div><dt>每日额度</dt><dd>¥{{ state.quota.limit.toFixed(2) }}</dd></div><div><dt>费用日期</dt><dd>{{ state.quota.day }}</dd></div></dl>
       <p>北京时间每日 00:00 重置，以平台同步结果为准。</p>
     </template>
-    <p v-if="display.receivedAt">{{ state.status === 'ready' ? '同步时间' : '上次同步' }}：{{ new Date(display.receivedAt).toLocaleString() }}</p>
+    <p v-if="display.receivedAt && !isAntigravitySource(state.settings.quotaSource)">{{ state.status === 'ready' ? '同步时间' : '上次同步' }}：{{ new Date(display.receivedAt).toLocaleString() }}</p>
     <small>互动和换装不会消耗或恢复真实额度。</small>
-    <div class="quota-actions"><button :disabled="state.syncing || !display.canRefresh" @click="refresh">{{ state.syncing ? '正在刷新' : '刷新额度' }}</button><button @click="connect">{{ state.settings.quotaSource === 'codex' ? '连接与分组设置' : '在平台查看' }}</button></div>
+    <div class="quota-actions"><button :disabled="state.syncing || !display.canRefresh" @click="refresh">{{ state.syncing ? '正在刷新' : '刷新额度' }}</button><button @click="connect">{{ state.settings.quotaSource !== 'eastmoney' ? '连接与分组设置' : '在平台查看' }}</button></div>
     <p v-if="error" role="alert">{{ error }}</p>
   </div>
 </template>

@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod account;
+mod antigravity;
+mod antigravity_desktop;
+mod antigravity_setup;
+mod quota_link;
 mod auto_reply;
 mod calendar;
 mod codex;
@@ -25,6 +29,8 @@ const CODEX_INTRO_MIGRATION: &str = "codex-intro-default-on.json";
 const PORTAL: &str = "https://aihub.eastmoney.com/personal";
 const RELEASES: &str = "http://172.27.12.77:5500/em-use/";
 struct Runtime {
+    antigravity_link: Option<uuid::Uuid>,
+    desktop_poll: quota_link::DesktopPoll,
     state: Value,
     auth: Option<Value>,
     login_mode: account::LoginMode,
@@ -191,7 +197,7 @@ async fn desktop(
                 .map_err(|_| "无法申请通知权限")?;
         }
         "login" => {
-            if p.is_null() && snapshot(&app)["settings"]["quotaSource"] == "codex" {
+            if p.is_null() && snapshot(&app)["settings"]["quotaSource"] != "eastmoney" {
                 windows::open_accounts(&app)?;
             } else {
                 account::login(&app, p.as_str()).await?;
@@ -255,7 +261,7 @@ async fn desktop(
         }
         "quit" => app.exit(0),
         "openPortal" => {
-            if snapshot(&app)["settings"]["quotaSource"] == "codex" {
+            if snapshot(&app)["settings"]["quotaSource"] != "eastmoney" {
                 windows::open_accounts(&app)?;
             } else {
                 account::open_login(&app)?;
@@ -298,13 +304,28 @@ async fn desktop(
     Ok(Value::Null)
 }
 async fn refresh_selected(app: tauri::AppHandle) {
-    if snapshot(&app)["settings"]["quotaSource"] == "codex" {
-        codex::refresh(app, true).await;
-    } else {
-        account::refresh(app, true).await;
+    let source = shared(&app).inner.lock().unwrap().state["settings"]["quotaSource"].clone();
+    match source.as_str() {
+        Some("codex") => codex::refresh(app, true).await,
+        Some("antigravity" | "antigravity-desktop") => quota_link::refresh(&app, true).await,
+        _ => account::refresh(app, true).await,
     }
 }
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if matches!(
+        mode.as_ref().and_then(|v| v.to_str()),
+        Some("--antigravity-statusline" | "--antigravity-title")
+    ) {
+        // The CLI pipes JSON here. Exit before creating windows, plugins or the single-instance lock.
+        let path = args.next().map(std::path::PathBuf::from);
+        let ok = path.is_some_and(|path| quota_link::capture_from_cli(&path));
+        if mode.as_deref() == Some(std::ffi::OsStr::new("--antigravity-title")) {
+            println!("Antigravity");
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     let state = json!({"status":"signed-out","quota":null,"message":"登录后，让小伙伴陪你看额度","syncing":false,"settings":model::contract()["defaults"],"version":env!("CARGO_PKG_VERSION"),"persistentLogin":false,"loginOpen":false,"updateMode":if cfg!(target_os = "macos") { "manual" } else { "automatic" },"update":{"status":"idle","message":"尚未检查更新"}});
     let mut state = state;
     state["desktopWorld"] = desktop_world::initial_state();
@@ -325,6 +346,8 @@ fn main() {
             codex: Mutex::new(codex::Hub::default()),
             inner: Mutex::new(Runtime {
                 state,
+                antigravity_link: None,
+                desktop_poll: Default::default(),
                 auth: None,
                 login_mode: account::LoginMode::SignedOut,
                 login_id: String::new(),
@@ -375,7 +398,9 @@ fn main() {
                         }
                     }
                     model::merge(&mut r.state["settings"], &valid);
+                    r.antigravity_link = quota_link::saved_link(&saved);
                 }
+                r.state["antigravity"] = quota_link::empty_state(&r.state["settings"]["quotaSource"]);
                 r.state["settings"]["clickThrough"] = json!(false);
             }
             let _ = storage::write(&handle, CODEX_INTRO_MIGRATION, &json!(true));
@@ -390,7 +415,7 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             tauri::async_runtime::spawn(updates::watch_updates(handle.clone()));
             tauri::async_runtime::spawn(async move {
-                account::refresh(handle.clone(), true).await;
+                tokio::join!(account::refresh(handle.clone(), true), quota_link::startup(&handle));
                 let mut last = now();
                 loop {
                     tokio::time::sleep(Duration::from_secs(15)).await;
@@ -405,7 +430,7 @@ fn main() {
                     last = now();
                     publish(&handle);
                     windows::maintain(&handle);
-                    account::refresh(handle.clone(), false).await;
+                    tokio::join!(account::refresh(handle.clone(), false), quota_link::refresh(&handle, false));
                 }
             });
             Ok(())

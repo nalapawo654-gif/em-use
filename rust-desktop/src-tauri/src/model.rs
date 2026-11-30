@@ -20,6 +20,11 @@ pub fn validate(input: &Value) -> Value {
             {
                 out[key] = value.clone();
             }
+            if let (Some(pattern), Some(text)) = (c["patterns"][key].as_str(), value.as_str()) {
+                if regex::Regex::new(pattern).is_ok_and(|rule| rule.is_match(text)) {
+                    out[key] = value.clone();
+                }
+            }
             if let (Some(max), Some(text)) = (c["strings"][key].as_u64(), value.as_str()) {
                 if text.encode_utf16().count() <= max as usize
                     && !text.chars().any(|c| c.is_ascii_control())
@@ -213,6 +218,16 @@ mod tests {
         }
         assert_eq!(validate(&json!({"potatoSkin":"invalid"})), json!({}));
         assert_eq!(contract()["defaults"]["potatoSkin"], "gundam");
+    }
+    #[test]
+    fn accepts_dynamic_quota_bucket_ids_from_the_shared_contract() {
+        for id in ["auto", "gemini-5h", "new.bucket_42"] {
+            let setting = json!({"antigravityBucket": id});
+            assert_eq!(validate(&setting), setting);
+        }
+        for invalid in ["", "broken/id", &"a".repeat(129)] {
+            assert_eq!(validate(&json!({"antigravityBucket":invalid})), json!({}));
+        }
     }
     #[test]
     fn quota_money_and_midnight() {

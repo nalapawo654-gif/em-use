@@ -3,8 +3,10 @@ import BasketballPlayer from './BasketballPlayer.vue'
 import BasketballWardrobe from './BasketballWardrobe.vue'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { PhX, PhArrowSquareOut, PhSignOut, PhDesktop, PhSun, PhMoon, PhCircleHalf, PhFish, PhCheck, PhShieldCheck, PhDownloadSimple, PhPalette, PhWaves, PhUserCircle, PhCalendarBlank, PhChatCircleText } from '@phosphor-icons/vue'
-import { api, appState as state, isDesktop } from '../bridge'
+import { api, appState as state, desktopAntigravityAvailable, isDesktop } from '../bridge'
 import type { Settings } from '../shared/types'
+import { bucketLabel, isAntigravitySource, selectedAntigravity } from '../shared/quotaDisplay'
+import AntigravityQuotaDetails from './AntigravityQuotaDetails.vue'
 import CodexSettings from './CodexSettings.vue'
 import MessageSettings from './MessageSettings.vue'
 import CalendarSettings from './CalendarSettings.vue'
@@ -43,6 +45,24 @@ import HamsterSkinPicker from './HamsterSkinPicker.vue'
 import { money } from '../shared/quota'
 const emit = defineEmits<{ close: [] }>()
 const tab = ref(['account', 'updates', 'messages', 'calendar', 'world'].includes(new URLSearchParams(location.search).get('tab') ?? '') ? new URLSearchParams(location.search).get('tab')! : 'appearance'), notice = ref('')
+const sourceBusy = ref(false)
+const desktopSource = computed(() => state.settings.quotaSource === 'antigravity-desktop')
+const provider = computed(() => selectedAntigravity(state))
+const selectableBuckets = computed(() => provider.value?.quota?.buckets.filter(bucket => !bucket.disabled && bucket.percent !== null) ?? [])
+async function selectSource(source: Settings['quotaSource']) {
+  sourceBusy.value = true
+  notice.value = ''
+  try { await api.settings({ quotaSource: source }) }
+  catch (error) { notice.value = typeof error === 'string' ? error : error instanceof Error ? error.message : '额度来源切换失败，请重试。' }
+  finally { sourceBusy.value = false }
+}
+async function readSample() {
+  sourceBusy.value = true
+  notice.value = ''
+  try { await api.refresh() }
+  catch (error) { notice.value = typeof error === 'string' ? error : error instanceof Error ? error.message : '读取额度样本失败，请重试。' }
+  finally { sourceBusy.value = false }
+}
 const openAccount = () => { tab.value = 'account' }
 onMounted(() => window.addEventListener('open-account', openAccount))
 onUnmounted(() => window.removeEventListener('open-account', openAccount))
@@ -128,7 +148,28 @@ async function disconnect() {
           <div class="account-actions"><button class="primary-button" :disabled="updateBusy" @click="checkUpdate">检查更新</button><button v-if="state.updateMode !== 'manual' && state.update?.status === 'available'" class="primary-button" @click="installUpdate">下载、安装并重启</button><button class="text-button" @click="api.openReleases()">{{ state.updateMode === 'manual' ? '前往下载' : '手动下载' }}<PhArrowSquareOut/></button></div>
         </template>
         <template v-else>
-          <h2>桌宠展示的额度来源</h2><p class="section-description">所有桌宠共用。切换展示不会退出账户，也不影响咚咚消息和日程。</p><div class="login-methods" aria-label="桌宠额度来源"><button :aria-pressed="state.settings.quotaSource === 'eastmoney'" @click="set('quotaSource', 'eastmoney')"><b>AI 云平台</b><span>人民币每日额度</span></button><button :aria-pressed="state.settings.quotaSource === 'codex'" @click="set('quotaSource', 'codex')"><b>Codex</b><span>各额度窗口的剩余百分比</span></button></div>
+          <h2>桌宠展示的额度来源</h2><p class="section-description">所有桌宠共用。切换展示不会退出账户，也不影响咚咚消息和日程。</p><div class="login-methods" aria-label="桌宠额度来源"><button :aria-pressed="state.settings.quotaSource === 'eastmoney'" :disabled="sourceBusy" @click="selectSource('eastmoney')"><b>AI 云平台</b><span>人民币每日额度</span></button><button :aria-pressed="state.settings.quotaSource === 'codex'" :disabled="sourceBusy" @click="selectSource('codex')"><b>Codex</b><span>各额度窗口的剩余百分比</span></button>
+            <button :aria-pressed="desktopSource" :disabled="sourceBusy || !desktopAntigravityAvailable" @click="selectSource('antigravity-desktop')"><b>Antigravity 桌面端</b><span>macOS · 需要辅助功能权限</span><PhCheck v-if="desktopSource"/></button>
+            <button :aria-pressed="state.settings.quotaSource === 'antigravity'" :disabled="sourceBusy" @click="selectSource('antigravity')"><b>Antigravity CLI</b><span>读取本机 agy 的额度分组</span><PhCheck v-if="state.settings.quotaSource === 'antigravity'"/></button>
+          </div>
+          <section v-if="isAntigravitySource(state.settings.quotaSource)" class="source-details">
+            <h2>{{ desktopSource ? 'Antigravity 桌面账户与额度' : 'Antigravity CLI 账户与额度' }}</h2>
+            <template v-if="desktopSource">
+              <p class="section-description">请先登录本机 Antigravity。首次连接时，请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」允许 EM Use 读取桌面界面。</p>
+              <p class="privacy-note">空闲时约每两分钟读取一次。在 Antigravity 中工作时会推迟自动读取。手动刷新时会短暂打开其「设置 → Models」读取额度，再恢复原界面。</p>
+            </template>
+            <p v-else class="section-description">EM Use 会配置本机 Antigravity CLI 的状态导出。请启动或重新打开已登录的 agy，以更新账户和额度样本。</p>
+            <p v-if="!isDesktop" class="privacy-note">浏览器预览 · 以下为演示数据</p>
+            <label class="setting-row"><span><b>桌宠显示</b></span>
+              <select aria-label="桌宠显示的 Antigravity 额度" :value="state.settings.antigravityBucket || 'auto'" @change="set('antigravityBucket', ($event.target as HTMLSelectElement).value)">
+                <option value="auto">最低剩余（所有可用分组）</option>
+                <option v-if="state.settings.antigravityBucket && state.settings.antigravityBucket !== 'auto' && !selectableBuckets.some(bucket => bucket.id === state.settings.antigravityBucket)" :value="state.settings.antigravityBucket" disabled>{{ state.settings.antigravityBucket }}（暂不可用）</option>
+                <option v-for="bucket in selectableBuckets" :key="bucket.id" :value="bucket.id">{{ bucketLabel(bucket) }}</option>
+              </select>
+            </label>
+            <AntigravityQuotaDetails/>
+            <div class="account-actions"><button class="primary-button" :disabled="sourceBusy || provider?.syncing" @click="readSample">{{ sourceBusy || provider?.syncing ? '读取中…' : desktopSource ? '刷新桌面端额度' : '读取最新样本' }}</button><button class="text-button" :disabled="sourceBusy" @click="selectSource('eastmoney')">断开并切回 AI 云平台</button></div>
+          </section>
           <CodexSettings/>
           <h2>额度账户 · AI 云平台</h2><p class="section-description">用于查询额度；咚咚消息始终跟随本机咚咚账户，可与此账户不同。</p>
           <div class="account-card"><PhShieldCheck weight="duotone"/><div><b>{{ accountTitle }}</b><p>{{ isDesktop ? loginDescription : '浏览器预览 · 未连接真实账户' }}</p><p v-if="state.account?.name && state.account?.id" class="account-id">账户 {{ state.account.id }}</p></div></div>

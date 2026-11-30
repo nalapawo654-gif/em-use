@@ -98,3 +98,24 @@ macOS 只在用户主动点击「检查更新」时读取同一清单的顶层 `
 ## Codex 额度
 
 设置 → 账户与额度 → 连接本机 Codex，可将所有桌宠的展示来源切换为 Codex。支持 macOS / Windows 原生环境，保留 AI 云平台独立连接；WSL 暂不支持。各窗口百分比、重置时间和接入 / 验收边界见 [Codex 实时额度接入](docs/codex-quota.md)。
+
+## 连接本机 Antigravity 桌面端（macOS）
+
+此方式跟随本机桌面 App 当前登录的 Google 账号，无需安装或运行 `agy`。
+
+1. 登录 Antigravity 桌面 App，在 EM Use 的「设置 → 账户与额度」或托盘里选择 **Antigravity 桌面端**。
+2. 首次连接时，在 macOS「系统设置 → 隐私与安全」里允许 **EM Use**。权限项在不同系统版本中名为「设备控制和数据访问」或「辅助功能」。如果更换本地构建后仍提示未授权，可在该权限页重新添加当前使用的 EM Use.app，再回到桌宠点「刷新桌面端额度」。
+3. EM Use 从 Antigravity 的「Settings → Models」读取同一页显示的邮箱、套餐、各模型组的 5 小时和每周剩余比例。设置中的「桌宠显示」可指定一个窗口。「最近读取」记录 EM Use 读取桌面界面的时间，重置时间由界面的倒计时换算，标记为约数。
+
+Mac 解锁且 Antigravity 的窗口在后台时，EM Use 约每两分钟尝试打开模型设置、读取并返回。你在 Antigravity 前台工作时，自动同步会等待，已打开的 Models 页面可直接读取。「刷新桌面端额度」允许 EM Use 临时打开该面板。如果正在编辑其他设置，请先返回对话或自行打开 Models。桌面来源的账号与额度仅保留在内存。已验证 Antigravity 2.35.2 与 2.36.0 的英文界面。模型额度可能晚于账户出现，首次读取时桌宠会显示「等待模型额度」。已有同一账户的近期读数时，等待期间会显示上次的百分比和读取时间。[Google 桌面设置](https://antigravity.google/docs/settings/)
+
+2026-11-27 在 macOS 真实账户上复验了后台读取。普通对话打开时，原生读取器取得了当前账号、套餐和四项剩余额度，数值与 Models 页面一致。读取后独立核对了设置面板已关闭、会话标识与标题一致、输入框可见。
+
+## 连接 Antigravity CLI
+
+1. 在 EM Use 的「设置 → 账户与额度」或托盘的「额度来源」选择 **Antigravity CLI**。
+2. 启动或重新打开已登录的 Antigravity CLI（`agy`）。在 CLI 中输入 `/usage` 可刷新模型额度。EM Use 每 15 秒读取最近一次本地上报，也可以在设置中点「读取最新样本」。仅打开 Antigravity 桌面 App 时，EM Use 会等待 CLI 提供数据。
+3. 设置中可查看账号邮箱、套餐、各分组的剩余量和重置时间。「桌宠显示」默认采用有百分比的启用分组中的最低值，也可指定一个窗口，例如 Gemini 的 5 小时额度。样本超过 3 分钟或已达到分组重置时间会标记待更新，超过 24 小时会清空显示。
+4. 选择「断开并切回 AI 云平台」会清除本次本地快照和 EM Use 的导出命令。原有云平台账户可以继续使用。
+
+联动使用官方 CLI 的状态栏或标题回调，只保存最近上报的账号和额度字段。有自定义状态栏时使用空闲的标题入口，将终端标题显示为 Antigravity。两个入口都已配置时，设置页会说明原因。 [Google CLI 状态栏与数据字段](https://antigravity.google/docs/cli/statusline/) · [Google 模型额度命令](https://antigravity.google/docs/cli/commands/usage/)

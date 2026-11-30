@@ -1,4 +1,5 @@
 import type { AppState, CodexWindow } from './types.js'
+import { antigravityPresentation, isAntigravitySource } from './quotaDisplay.js'
 export function windowLabel(window: CodexWindow): string {
   const minutes = window.windowDurationMins
   if (minutes === null) return window.id === 'primary' ? '主要窗口' : '次要窗口'
@@ -11,6 +12,7 @@ export function resetLabel(seconds: number | null): string {
   return seconds === null ? '重置时间未知' : new Date(seconds * 1000).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 export function quotaPresentation(state: AppState, now = Date.now()) {
+  if (isAntigravitySource(state.settings.quotaSource)) return antigravityPresentation(state)
   if (state.settings.quotaSource !== 'codex') {
     const usable = !!state.quota && ['ready', 'stale'].includes(state.status)
     return { canRefresh: !!state.quota, status: state.status, message: state.message, syncing: state.syncing, percent: usable ? state.quota!.percent : null,

@@ -1,9 +1,10 @@
 import { POTATO_SKINS } from '../potato/catalog'
 import type { Settings } from './types.js'
 
+export const ANTIGRAVITY_BUCKET_PATTERN = /^[a-zA-Z0-9_.-]{1,128}$/
 export const SETTINGS_STRINGS = { codexExecutable: 4096, codexHome: 4096, codexBucket: 128 }
 export const SETTINGS_ENUMS = {
-  quotaSource: ['eastmoney', 'codex'],
+  quotaSource: ['eastmoney', 'codex', 'antigravity-desktop', 'antigravity'],
   codexIntroTheme: ['dragon', 'emerald'],
   evolutionMotion: ['full', 'light', 'off'],
   size: ['standard', 'compact', 'mini'], theme: ['auto', 'day', 'night'],
@@ -44,6 +45,7 @@ export function validateSettings(input: unknown): Partial<Settings> {
   if (typeof data.windowWidth === 'number' && Number.isFinite(data.windowWidth)) out.windowWidth = Math.round(Math.min(800, Math.max(180, data.windowWidth)))
   if (typeof data.messagePausedUntil === 'number' && Number.isFinite(data.messagePausedUntil)) out.messagePausedUntil = Math.round(Math.min(Date.now() + 86400_000, Math.max(0, data.messagePausedUntil)))
   if (typeof data.calendarLeadMinutes === 'number' && [1, 5, 10, 15].includes(data.calendarLeadMinutes)) out.calendarLeadMinutes = data.calendarLeadMinutes
+  if (typeof data.antigravityBucket === 'string' && ANTIGRAVITY_BUCKET_PATTERN.test(data.antigravityBucket)) out.antigravityBucket = data.antigravityBucket
   for (const [key, max] of Object.entries(SETTINGS_STRINGS)) {
     const value = data[key]
     if (typeof value === 'string' && value.length <= max && !/[\x00-\x1f\x7f]/.test(value) && (key !== 'codexBucket' || value.trim())) out[key] = value.trim()

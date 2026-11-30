@@ -32,6 +32,7 @@ import HamsterExperience from './components/HamsterExperience.vue'
 import { SCENE_LABELS } from './shared/types'
 import ScenePicker from './components/ScenePicker.vue'
 import PetHatchIntro from './components/PetHatchIntro.vue'
+import { isAntigravitySource } from './shared/quotaDisplay'
 import { api, quotaState as state, quotaDisplay, isDesktop, previewQuota } from './bridge'
 import { useWindowGestures } from './windowGestures'
 import type { Corner } from './shared/windowGeometry'
@@ -50,13 +51,13 @@ const aquarium = ref<InstanceType<typeof Aquarium> | null>(null)
 const now = ref(Date.now())
 const timeTimer = setInterval(() => now.value = Date.now(), 30_000)
 let toastTimer: ReturnType<typeof setTimeout>
-const connected = computed(() => !!(state.settings.quotaSource === 'codex' ? state.codex?.account : state.quota) && !['signed-out', 'expired', 'connecting'].includes(state.status))
-const usable = computed(() => connected.value && !['unavailable', 'forbidden', 'resetting'].includes(state.status))
+const connected = computed(() => !!(state.settings.quotaSource === 'eastmoney' ? state.quota : state.account) && !['signed-out', 'expired', 'connecting'].includes(state.status))
+const usable = computed(() => connected.value && !['unavailable', 'forbidden', 'resetting'].includes(state.status) && (!isAntigravitySource(state.settings.quotaSource) || quotaDisplay.value.percent !== null))
 const percent = computed(() => usable.value ? quotaDisplay.value.percent : null)
 const mood = computed(() => moodFor(percent.value ?? 68))
 const night = computed(() => state.settings.theme === 'night' || (state.settings.theme === 'auto' && (new Date(now.value).getHours() >= 19 || new Date(now.value).getHours() < 7)))
 watch(() => state.settings.scene, scene => { document.title = `EM Use · ${SCENE_LABELS[scene]}` }, { immediate: true })
-const stateLabel = computed(() => ({ 'signed-out': '等待连接', connecting: '等待登录', ready: '已同步', stale: '数据待更新', expired: '请重新登录', resetting: '正在同步额度', unavailable: '额度暂不可用', forbidden: '暂无访问权限' }[state.status]))
+const stateLabel = computed(() => quotaDisplay.value.subtitle === '等待模型额度' ? quotaDisplay.value.subtitle : ({ 'signed-out': '等待连接', connecting: '等待登录', ready: '已同步', stale: '数据待更新', expired: '请重新登录', resetting: '正在同步额度', unavailable: '额度暂不可用', forbidden: '暂无访问权限' }[state.status]))
 const moodLabel = computed(() => ({ abundant: '充足', normal: '正常', warning: '留意额度', danger: '额度偏低' }[mood.value]))
 const updated = computed(() => quotaDisplay.value.receivedAt ? new Date(quotaDisplay.value.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—')
 const greeting = computed(() => percent.value === null ? '小鱼已就位，就等你啦' : percent.value > 60 ? '水很清，今天也大有可为。' : percent.value > 30 ? '不急不忙，灵感慢慢来。' : mood.value === 'warning' ? '慢一点，给灵感留点余量。' : '歇一歇吧，给灵感留点余量。')
@@ -123,14 +124,14 @@ onUnmounted(() => { clearInterval(timeTimer); clearTimeout(toastTimer); window.r
             <button aria-label="躲猫猫" @click="playGame('hide')"><PhEye weight="duotone"/><span>躲猫猫</span></button>
           </PetArcToolbar>
           <div class="widget-body">
-            <div class="floating-note"><PhSparkle weight="fill"/><span>{{ state.settings.quotaSource === 'codex' ? quotaDisplay.label : state.status === 'resetting' ? '新的一天，正在同步额度' : '每日额度，以平台同步结果为准' }}</span></div>
+            <div class="floating-note"><PhSparkle weight="fill"/><span>{{ state.settings.quotaSource !== 'eastmoney' ? quotaDisplay.label : state.status === 'resetting' ? '新的一天，正在同步额度' : '每日额度，以平台同步结果为准' }}</span></div>
             <div class="aquarium-wrap">
               <Aquarium ref="aquarium" :quota-label="quotaDisplay.label" :percent="percent" :outfit="state.settings.outfit" :night="night" :reduced-motion="state.settings.reducedMotion" :compact="isDesktop && effectiveSize !== 'standard'" :muted="['stale', 'expired', 'resetting'].includes(state.status)" @interact="interact">
                 <div v-if="usable" class="inside-amount">{{ quotaDisplay.subtitle }}</div>
               </Aquarium>
             </div>
 
-            <button v-if="!connected" class="login-pill" :disabled="state.loginOpen" @click="login">{{ state.settings.quotaSource === 'codex' ? '连接本机 Codex' : state.loginOpen ? '请在官方窗口完成登录' : state.status === 'expired' ? '重新登录，接上小鱼的信号' : '登录 AI 云平台' }}<PhArrowRight v-if="!state.loginOpen"/></button>
+            <button v-if="!connected" class="login-pill" :disabled="state.loginOpen" @click="login">{{ state.settings.quotaSource === 'codex' ? '连接本机 Codex' : state.settings.quotaSource !== 'eastmoney' ? '连接 Antigravity' : state.loginOpen ? '请在官方窗口完成登录' : state.status === 'expired' ? '重新登录，接上小鱼的信号' : '登录 AI 云平台' }}<PhArrowRight v-if="!state.loginOpen"/></button>
             <p class="fish-message">{{ greeting }} <PhHeart/></p>
           </div>
           <Transition name="play-panel"><section v-if="playPanel" class="play-popover" :class="playPanel" role="dialog" :aria-label="playPanel === 'outfit' ? '小鱼衣橱' : '小鱼游乐场'">

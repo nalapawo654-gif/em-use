@@ -366,7 +366,7 @@ fn maybe_notify(app: &tauri::AppHandle) {
     let sh = shared(app);
     let mut r = sh.inner.lock().unwrap();
     let q = r.state["quota"].clone();
-    if r.state["settings"]["quotaSource"] == "codex"
+    if r.state["settings"]["quotaSource"] != "eastmoney"
         || r.state["status"] != "ready"
         || r.state["settings"]["notifications"] != true
         || q["percent"].as_f64().unwrap_or(100.) > 30.
@@ -564,6 +564,8 @@ mod tests {
     }
     fn runtime() -> Runtime {
         Runtime {
+            antigravity_link: None,
+            desktop_poll: Default::default(),
             state: json!({"quota":{"remaining":123},"account":{"id":"alice"},"syncing":true,"loginOpen":true}),
             auth: Some(auth()),
             login_mode: LoginMode::Dongdong,
