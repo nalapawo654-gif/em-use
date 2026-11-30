@@ -16,6 +16,8 @@ defaults:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      frontend_upload: ${{ steps.frontend.outcome }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,8 +39,18 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: git diff --exit-code -- src-tauri/src/settings-contract.json src-tauri/src/behavior-contract.json
+      - name: Upload frontend bundle
+        id: frontend
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[frontend-only]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: EM-Use-frontend
+          path: rust-desktop/dist/
+          if-no-files-found: error
+          retention-days: 30
   package:
     needs: verify
+    if: needs.verify.outputs.frontend_upload == 'skipped'
     strategy:
       fail-fast: false
       matrix:
